@@ -583,14 +583,14 @@ const roomCfg=room=>({...cfg,...room.cfg});
 async function cfgView(r,roomArg=null){
  const room=roomArg||roomCache.get(String(r))||await store.get('rooms/'+r),s=roomCfg(room);let th=room.theme||'school';
  roomCache.set(String(r),room);
+ const list=await tasksOf(r),requiredDigits=list.length;
  const c=(k,n)=>`<label class="opt"><input type="checkbox" data-k="${k}" ${s[k]?'checked':''}> ${n}</label>`;
- app.innerHTML=`<button id="back">← Комнаты</button><h1>⚙️ ${esc(room.title)}</h1><form class="card" id="cf"><label>Название<input id="nm" maxlength="80" value="${esc(room.title)}" required></label>${themeSelect(th)}<div id="prev"></div><h2>Что спрашивать у студента</h2>${c('first','Имя')}${c('last','Фамилия')}${c('group','Группа')}<h2>Результат</h2>${c('show','Показывать студенту баллы и оценку')}<h2>Шкала оценок, % баллов</h2>${[5,4,3].map(g=>`<label>Оценка ${g} — от<input type="number" data-g="g${g}" min="0" max="100" value="${+s['g'+g]}"></label>`).join('')}<div class="mut">Всё, что ниже — оценка 2. Настройки действуют только для этой комнаты.</div><p><button class="pri">Сохранить</button></p></form>`;
- const list=await tasksOf(r);
+ app.innerHTML=`<button id="back">← Комнаты</button><h1>⚙️ ${esc(room.title)}</h1><form class="card" id="cf"><label>Название<input id="nm" maxlength="80" value="${esc(room.title)}" required></label>${themeSelect(th)}<div id="prev"></div><h2>🔐 Код двери</h2><p class="mut">Придумайте код из ${requiredDigits} цифр — по одной цифре на каждое задание. После выполнения задания ученик увидит соответствующую цифру.</p><label>Код двери<input id="doorCode" type="text" inputmode="numeric" autocomplete="off" maxlength="${Math.max(1,requiredDigits)}" pattern="[0-9]{${requiredDigits}}" value="${esc(room.doorCode||'')}" placeholder="${'•'.repeat(Math.min(requiredDigits,10))}" ${requiredDigits?'required':'disabled'}></label><p class="mut">Количество заданий сейчас: ${requiredDigits}. Если добавите или удалите задание, проверьте длину кода и сохраните настройки заново.</p><h2>Что спрашивать у студента</h2>${c('first','Имя')}${c('last','Фамилия')}${c('group','Группа')}<h2>Результат</h2>${c('show','Показывать студенту баллы и оценку')}<h2>Шкала оценок, % баллов</h2>${[5,4,3].map(g=>`<label>Оценка ${g} — от<input type="number" data-g="g${g}" min="0" max="100" value="${+s['g'+g]}"></label>`).join('')}<div class="mut">Всё, что ниже — оценка 2. Настройки действуют только для этой комнаты.</div><p><button class="pri">Сохранить</button></p></form>`;
  const preview=()=>{setTheme(th);$('#prev').innerHTML=scene(place(list),null,freshState())};
  preview();
  $('#theme').onchange=e=>{th=e.target.value;preview()};
  $('#back').onclick=()=>cabinet('rooms');
- $('#cf').onsubmit=async e=>{e.preventDefault();const n={};$$('[data-k]').forEach(x=>n[x.dataset.k]=x.checked);$$('[data-g]').forEach(x=>n[x.dataset.g]=+x.value);if(!(n.g5>=n.g4&&n.g4>=n.g3))return toast('Пороги должны идти по убыванию: 5, 4, 3');const title=$('#nm').value.trim();if(!title)return toast('Введите название');const updated={...room,title,at:room.at,theme:th,cfg:n};if(!queueWrite('saveRoom',{room:r,value:updated}))return;roomCache.set(String(r),updated);roomsCache=(roomsCache||[]).map(x=>x.id===r?updated:x);cabinet('rooms')};
+ $('#cf').onsubmit=async e=>{e.preventDefault();const n={};$$('[data-k]').forEach(x=>n[x.dataset.k]=x.checked);$$('[data-g]').forEach(x=>n[x.dataset.g]=+x.value);if(!(n.g5>=n.g4&&n.g4>=n.g3))return toast('Пороги должны идти по убыванию: 5, 4, 3');const title=$('#nm').value.trim();if(!title)return toast('Введите название');const doorCode=$('#doorCode').value.trim();if(requiredDigits&&(!new RegExp('^[0-9]{'+requiredDigits+'}$').test(doorCode)))return toast('Код двери должен содержать ровно '+requiredDigits+' цифр');if(!requiredDigits&&doorCode)return toast('Сначала добавьте задания, затем задайте код двери');const updated={...room,title,at:room.at,theme:th,cfg:n,doorCode};if(!queueWrite('saveRoom',{room:r,value:updated}))return;roomCache.set(String(r),updated);roomsCache=(roomsCache||[]).map(x=>x.id===r?updated:x);cabinet('rooms')};
 }
 const dur=s=>!s?'—':(s>=3600?Math.floor(s/3600)+' ч ':'')+Math.floor(s%3600/60)+' мин '+s%60+' с';
 const COLS=['Фамилия','Имя','Группа (класс)','Время прохождения','Баллы','Оценка','Дата ответа'];
@@ -658,7 +658,7 @@ async function startRoom(r,preview,lookup='code'){
  const key='qp-'+roomId;
  let who={first:'',last:'',group:''},ans={},st=freshState(),rid=uid(),start=0;
  const save=()=>{if(preview)return;ss.set(key,{who,ans,st:{...st,sel:null},rid,start});ss.set('qlast',roomId)};
- const digit=i=>(i*3+4)%10,answered=()=>list.filter(t=>ans[t.id]!==undefined).length;
+ const doorCode=String(room.doorCode||''),digit=i=>doorCode[i]||'?',answered=()=>list.filter(t=>ans[t.id]!==undefined).length;
  const saved=!preview&&ss.get(key);
  if(saved){
   app.innerHTML=`<div class="card"><h2>С возвращением!</h2><p>Комната «${esc(room.title)}»${saved.who.first?', '+esc(saved.who.first):''}. Хочешь продолжить или начать всё заново?</p><div class="row"><button class="pri" id="go">Продолжить</button><button id="again">Начать заново</button></div></div>`;
@@ -691,7 +691,8 @@ async function startRoom(r,preview,lookup='code'){
   });
  }
  function lock(){
-  app.innerHTML=`<button id="back">← В комнату</button><form class="card" id="lk"><h2>🔐 Кодовый замок</h2><p>Введите цифры по порядку: <b>${list.map((t,i)=>digit(i)).join(' ')}</b></p><input id="cd" inputmode="numeric" autocomplete="off" aria-label="Код"><button class="pri">Открыть дверь</button></form>`;
+  if(!/^\d+$/.test(doorCode)||doorCode.length!==list.length)return toast('Учитель ещё не настроил код двери. Обратитесь к нему.');
+  app.innerHTML=`<button id="back">← В комнату</button><form class="card" id="lk"><h2>🔐 Кодовый замок</h2><p>Введите цифры, которые вы собрали, выполняя задания.</p><input id="cd" inputmode="numeric" autocomplete="off" maxlength="${list.length}" aria-label="Код"><button class="pri">Открыть дверь</button></form>`;
   $('#back').onclick=hall;
   $('#lk').onsubmit=e=>{e.preventDefault();$('#cd').value.replace(/\D/g,'')===list.map((t,i)=>digit(i)).join('')?finish():toast('Неверный код')};
  }
