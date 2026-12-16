@@ -81,6 +81,16 @@ input,textarea{-webkit-user-select:text;user-select:text}
 #ghost{position:fixed;transform:translate(-50%,-70%) scale(1.3);pointer-events:none;z-index:9;background:#fff;border-radius:50%;padding:4px;line-height:0;box-shadow:0 3px 10px #0006}
 svg.room{width:100%;max-width:620px;display:block;border-radius:14px;margin:0 auto}.it{cursor:pointer}.it:hover,.it:focus{filter:brightness(1.12);outline:none}
 #toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#222;color:#fff;padding:8px 14px;border-radius:10px;display:none;max-width:92%}
+
+@media(min-width:900px){
+ svg.room{width:100%;max-width:1120px;aspect-ratio:1000/560;height:auto}
+ main:has(#inv){width:min(100% - 28px,1600px);height:100dvh;padding:8px 0;display:flex;flex-direction:column;overflow:hidden}
+ main:has(#inv)>h1{font-size:clamp(22px,2vw,30px);margin:2px 0 6px}
+ main:has(#inv)>.row{margin-bottom:4px}
+ main:has(#inv)>p.mut{margin:4px 0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ main:has(#inv)>svg.room{width:min(100%,calc((100dvh - 205px)*1.785714));height:calc(100dvh - 205px);max-width:none;max-height:calc(100dvh - 205px);margin:auto}
+ main:has(#inv)>#inv{position:static;flex:0 0 62px;margin-top:auto}
+}
 </style>
 </head>
 <body>
@@ -102,6 +112,39 @@ const API_URL='https://script.google.com/macros/s/AKfycbyLmAE1ZPALjCypirKZMpzxQN
 let pass='',authToken='',currentUser=null;
 const cfg={...DEF};
 const ss={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
+let roomsCache=null,roomsCacheAt=0;
+const roomCache=new Map(),taskCache=new Map();
+let writeQueueRunning=false;
+function queueWrite(action,data){
+ if(!currentUser?.id){toast('Войдите в аккаунт, чтобы сохранить изменения');return false}
+ let q=ss.get('qwritequeue')||{ownerId:currentUser.id,items:[]};
+ if(q.ownerId&&q.ownerId!==currentUser.id){toast('Есть несохранённые изменения другого аккаунта. Войдите в него, чтобы отправить их.');return false}
+ q.ownerId=currentUser.id;q.items=Array.isArray(q.items)?q.items:[];
+ q.items.push({id:uid(),action,data,at:Date.now()});
+ ss.set('qwritequeue',q);
+ toast('Изменения сохранены в браузере. Отправляем на сервер…');
+ runWriteQueue();
+ return true;
+}
+async function runWriteQueue(){
+ if(writeQueueRunning||!currentUser?.id)return;
+ writeQueueRunning=true;
+ try{
+  while(true){
+   const q=ss.get('qwritequeue');
+   if(!q||q.ownerId!==currentUser.id||!q.items?.length)break;
+   const item=q.items[0];
+   try{await api(item.action,item.data)}
+   catch(e){break}
+   const latest=ss.get('qwritequeue')||q;
+   if(latest.ownerId!==currentUser.id)break;
+   latest.items=(latest.items||[]).filter(x=>x.id!==item.id);
+   if(latest.items.length)ss.set('qwritequeue',latest);else ss.del('qwritequeue');
+   toast(item.action==='saveRoom'?'Комната сохранена':'Задание сохранено');
+  }
+ }finally{writeQueueRunning=false}
+}
+window.addEventListener('online',runWriteQueue);
 async function api(action,data={}){
  let r;
  try{r=await(await fetch(API_URL,{method:'POST',body:JSON.stringify({action,pass,token:authToken,...data})})).json()}
@@ -118,8 +161,8 @@ let vkWidget=null,yandexWidgetBusy=false;
 function saveAuthResult(result){
  if(!result||!result.token||!result.user)throw new Error('Сервер не вернул данные аккаунта');
  authToken=result.token;currentUser=result.user;
- try{sessionStorage.setItem('qtoken',authToken)}catch(e){}
- studentHome();
+ try{localStorage.setItem('qtoken',authToken);sessionStorage.removeItem('qtoken')}catch(e){}
+ runWriteQueue();studentHome();
 }
 async function beginVK(intent='login'){
  const container=$('#vk-widget');
@@ -178,7 +221,7 @@ function setupAuthWidgets(){
 async function logout(){
  try{if(authToken)await api('logout')}catch(e){}
  authToken='';currentUser=null;pass='';
- try{sessionStorage.removeItem('qtoken')}catch(e){}
+ try{localStorage.removeItem('qtoken');sessionStorage.removeItem('qtoken')}catch(e){}
  studentHome();
 }
 function roomCodeFromInput(raw){
@@ -246,6 +289,17 @@ function setTheme(k){k=THEMES[k]?k:'school';TH={...THEMES[k],id:k};O={};for(cons
 const themeSelect=v=>`<label>Какая комната<select id="theme">${Object.entries(THEMES).map(([k,t])=>`<option value="${k}" ${k===v?'selected':''}>${t.n}</option>`).join('')}</select></label>`;
 const BOX={board:[118,22],clock:[17,17],window:[14,112],shelf:[14,236],poster:[126,186],flasks:[174,280],globe:[18,430],computer:[170,436],notebook:[162,505],bag:[308,494],door:[272,200]};
 const SIZE={board:[268,146],clock:[80,80],window:[86,102],shelf:[150,204],poster:[124,78],flasks:[88,156],globe:[132,166],computer:[96,74],notebook:[130,110],bag:[78,109]};
+const DESKTOP_POS={
+ board:[360,18,1.08],clock:[55,36,1.05],window:[185,48,1.08],shelf:[18,198,1],
+ poster:[300,198,1],flasks:[500,176,1],globe:[730,300,.82],computer:[430,335,1],
+ notebook:[575,360,.82],bag:[800,340,.9],door:[865,118,.92]
+};
+function isDesktopRoom(){return window.matchMedia&&window.matchMedia('(min-width: 900px)').matches}
+function sceneChains(){
+ const base=LAYOUT[TH.id]||LAYOUT.school;
+ if(!isDesktopRoom())return base.chains;
+ return base.chains.map((c,i)=>({...c,cover:[c.cover[0],i===0?170:700,420,c.cover[3]]}));
+}
 const ITEMS={
  remote:['Пульт',R(12,4,16,32,'#222','rx="4"')+C(20,11,3,'#ef4444')+[18,25,31].map(y=>R(16,y,8,3,'#ddd')).join('')],
  key:['Ключ',C(12,20,8,'none','stroke="#eab308" stroke-width="5"')+L('M20 20h17M32 20v9M26 20v6','#eab308',5)],
@@ -301,21 +355,37 @@ function stateArt(k,art,locked){
  return art;
 }
 function scene(list,done,st){
- const lay=LAYOUT[TH.id]||LAYOUT.school;
+ const lay=LAYOUT[TH.id]||LAYOUT.school,desktop=isDesktopRoom();
  const badge=(x,y,ok)=>C(x,y,13,ok?'#2faa55':'#f2a900','stroke="#fff" stroke-width="2"')+`<text x="${x}" y="${y+5}" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">${ok?'✓':'?'}</text>`;
- const move=(k,inner)=>{const p=lay.pos[k];if(!p)return inner;const b=BOX[k];return `<g transform="translate(${p[0]} ${p[1]}) scale(${p[2]||1}) translate(${-b[0]} ${-b[1]})">${inner}</g>`};
+ const move=(k,inner)=>{
+  const p=desktop?DESKTOP_POS[k]:lay.pos[k];if(!p)return inner;
+  const b=BOX[k];return `<g transform="translate(${p[0]} ${p[1]}) scale(${p[2]||1}) translate(${-b[0]} ${-b[1]})">${inner}</g>`;
+ };
  const items=Object.entries(O).map(([k,o])=>{
   const i=list.findIndex(t=>t.obj===k),c=chainFor(k),locked=st&&c&&!st.on[c.item];
-  return `<g class="it" data-obj="${k}" tabindex="0" role="button" aria-label="${o[0]}">${move(k,R(...BOX[k],...SIZE[k],'transparent')+stateArt(k,o[1],locked)+(i<0||locked?'':badge(o[2],o[3],done&&done[i])))}</g>`}).join('');
+  return `<g class="it" data-obj="${k}" tabindex="0" role="button" aria-label="${o[0]}">${move(k,R(...BOX[k],...SIZE[k],'transparent')+stateArt(k,o[1],locked)+(i<0||locked?'':badge(o[2],o[3],done&&done[i])))}</g>`;
+ }).join('');
  let extra='',finds='',open='';
- if(st)lay.chains.forEach((c,n)=>{
+ const chains=sceneChains();
+ if(st)chains.forEach((c,n)=>{
   const [name,x,y,art]=c.cover,d=st.moved[n]||[0,0],[ox,oy]=SPOT[name];
   const find=`<g class="it" data-pick="${c.item}" role="button" aria-label="${ITEMS[c.item][0]}" transform="translate(${x+ox} ${y+oy}) scale(.8)">${C(20,20,20,'#fff','opacity=".8"')}${ITEMS[c.item][1]}</g>`;
   if(!st.got[c.item])Math.hypot(...d)>45?open+=find:finds+=find;
   extra+=`<g class="it cover" data-cover="${n}" tabindex="0" role="button" aria-label="${name}" transform="translate(${x+d[0]} ${y+d[1]})">${art}</g>`;
  });
- const beam=st&&lay.beam&&st.on.remote?`<g pointer-events="none">${lay.beam}</g>`:'';
- return `<svg class="room" viewBox="0 0 400 700" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,sans-serif">${R(0,0,400,440,TH.wall)}${R(0,440,400,260,TH.floor)}${TH.id==='castle'?'':L('M0 500H400M0 570H400M0 645H400',TH.line,2)}${lay.back||''}${R(0,432,400,10,'#00000055')}${lay.decor||''}${lay.lamp?lay.lamp(!st||st.on.remote):''}<g class="it" data-obj="door" tabindex="0" role="button" aria-label="Дверь">${move('door',TH.door||DOOR)}</g>${items}${beam}${finds}${extra}${open}</svg>`;
+ const beam=!desktop&&st&&lay.beam&&st.on.remote?`<g pointer-events="none">${lay.beam}</g>`:'';
+ let background='';
+ if(desktop){
+  background=R(0,0,1000,350,TH.wall)+R(0,350,1000,210,TH.floor)+R(0,342,1000,12,'#00000055');
+  if(TH.id==='it')background+=Array.from({length:10},(_,i)=>L(`M${i*100} 0V350`,'#64748b',1)).join('')+Array.from({length:4},(_,i)=>L(`M0 ${i*70+40}H1000`,'#64748b',1)).join('');
+  if(TH.id==='space')background+=[...Array(36)].map((_,i)=>C((i*137)%990+5,(i*71)%330+5,1.8,'#e2e8f0')).join('')+L('M0 350H1000','#94a3b8',4);
+  if(TH.id==='castle')background+=Array.from({length:9},(_,i)=>L(`M0 ${i*40}H1000`,'#6b5546',2)).join('')+Array.from({length:12},(_,i)=>L(`M${i*90} 0V350`,'#6b5546',2)).join('');
+  if(TH.id==='school')background+=R(0,0,1000,16,'#ffffff22')+L('M0 350H1000','#9c6a3e',4);
+ }else{
+  background=R(0,0,400,440,TH.wall)+R(0,440,400,260,TH.floor)+(TH.id==='castle'?'':L('M0 500H400M0 570H400M0 645H400',TH.line,2))+(lay.back||'')+R(0,432,400,10,'#00000055')+(lay.decor||'');
+ }
+ const lamp=desktop?C(500,13,5,(!st||st.on.remote)?'#22c55e':'#ef4444'):lay.lamp?lay.lamp(!st||st.on.remote):'';
+ return `<svg class="room" viewBox="${desktop?'0 0 1000 560':'0 0 400 700'}" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,sans-serif">${background}${lamp}<g class="it" data-obj="door" tabindex="0" role="button" aria-label="Дверь">${move('door',TH.door||DOOR)}</g>${items}${beam}${finds}${extra}${open}</svg>`;
 }
 function dragInventory(st,use,redraw){
  $$('[data-inv]').forEach(b=>{
@@ -341,13 +411,14 @@ function dragInventory(st,use,redraw){
 function dragCovers(st,redraw){
  const svg=$('svg.room');
  $$('[data-cover]').forEach(g=>{
-  const n=g.dataset.cover,c=LAYOUT[TH.id].chains[n],[name,x,y]=c.cover;let start=null,moved=false;
+  const n=g.dataset.cover,c=sceneChains()[n],[name,x,y]=c.cover;let start=null,moved=false;
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-  const put=d=>{st.moved[n]=[clamp(d[0],-x,310-x),clamp(d[1],445-y,620-y)];g.setAttribute('transform',`translate(${x+st.moved[n][0]} ${y+st.moved[n][1]})`)};
-  const slide=()=>{put([x>200?-100:110,-10]);toast(name+': отодвинуто'+(st.got[c.item]?'':'. Там что-то есть!'))};
+  const vw=svg.viewBox.baseVal.width,vh=svg.viewBox.baseVal.height;
+  const put=d=>{st.moved[n]=[clamp(d[0],-x,vw-100-x),clamp(d[1],(vw>400?350:445)-y,vh-90-y)];g.setAttribute('transform',`translate(${x+st.moved[n][0]} ${y+st.moved[n][1]})`)};
+  const slide=()=>{put([x>vw/2?-110:110,0]);toast(name+': отодвинуто'+(st.got[c.item]?'':'. Там что-то есть!'))};
   g.addEventListener('touchstart',e=>e.preventDefault(),{passive:false});
   g.onpointerdown=e=>{const d=st.moved[n]||[0,0];start=[e.clientX,e.clientY,d[0],d[1]];moved=false;g.setPointerCapture(e.pointerId)};
-  g.onpointermove=e=>{if(!start)return;const k=400/svg.getBoundingClientRect().width,dx=(e.clientX-start[0])*k,dy=(e.clientY-start[1])*k;if(Math.hypot(dx,dy)>6)moved=true;if(moved)put([start[2]+dx,start[3]+dy])};
+  g.onpointermove=e=>{if(!start)return;const k=svg.viewBox.baseVal.width/svg.getBoundingClientRect().width,dx=(e.clientX-start[0])*k,dy=(e.clientY-start[1])*k;if(Math.hypot(dx,dy)>6)moved=true;if(moved)put([start[2]+dx,start[3]+dy])};
   g.onpointerup=()=>{if(!start)return;start=null;if(!moved&&!st.moved[n])slide();redraw()};
   g.onpointercancel=()=>{start=null};
   g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();slide();redraw()}};
@@ -365,7 +436,7 @@ async function init(){
   try{
    const result=await api('oauthFinish',{code:oauthCode,state:oauthState,device_id:params.get('device_id')||''});
    authToken=result.token;currentUser=result.user;
-   try{sessionStorage.setItem('qtoken',authToken)}catch(e){}
+   try{localStorage.setItem('qtoken',authToken);sessionStorage.removeItem('qtoken')}catch(e){}
   }catch(e){
    history.replaceState(null,'',location.pathname+location.hash);
    app.innerHTML='<div class="card"><h2>Не удалось войти</h2><p class="mut">'+esc(e.message||'Попробуйте ещё раз')+'</p><button class="pri" id="home">На главную</button></div>';
@@ -377,8 +448,16 @@ async function init(){
   history.replaceState(null,'',location.pathname+location.hash);
   toast('Вход отменён или не выполнен');
  }
- try{authToken=sessionStorage.getItem('qtoken')||authToken||''}catch(e){}
- if(authToken){try{currentUser=await api('me')}catch(e){authToken='';currentUser=null;try{sessionStorage.removeItem('qtoken')}catch(x){}}}
+ try{
+  authToken=localStorage.getItem('qtoken')||sessionStorage.getItem('qtoken')||authToken||'';
+  if(authToken)localStorage.setItem('qtoken',authToken);
+  sessionStorage.removeItem('qtoken');
+ }catch(e){}
+ if(authToken){
+  try{currentUser=await api('me')}
+  catch(e){authToken='';currentUser=null;try{localStorage.removeItem('qtoken');sessionStorage.removeItem('qtoken')}catch(x){}}
+ }
+ if(currentUser)runWriteQueue();
  const join=location.hash.match(/^#join-([A-HJ-NP-Z2-9]{10})$/i);
  if(join)return startRoom(join[1].toUpperCase(),false,'code');
  const oldRoom=location.hash.match(/^#room-(\w+)$/);
@@ -387,8 +466,20 @@ async function init(){
  if(last&&ss.get('qp-'+last))return startRoom(last,false,'id');
  studentHome();
 }
-const rooms=async()=>(await store.list('rooms')).sort((a,b)=>a.at-b.at);
-const tasksOf=async r=>(await store.list(`rooms/${r}/tasks`)).sort((a,b)=>a.at-b.at);
+async function rooms(force=false){
+ if(!force&&roomsCache&&Date.now()-roomsCacheAt<300000)return roomsCache;
+ const data=(await store.list('rooms')).sort((a,b)=>a.at-b.at);
+ roomsCache=data;roomsCacheAt=Date.now();
+ data.forEach(r=>roomCache.set(String(r.id),r));
+ return data;
+}
+async function tasksOf(r,force=false){
+ const key=String(r),cached=taskCache.get(key);
+ if(!force&&cached&&Date.now()-cached.at<60000)return cached.items;
+ const data=(await store.list(`rooms/${r}/tasks`)).sort((a,b)=>a.at-b.at);
+ taskCache.set(key,{items:data,at:Date.now()});
+ return data;
+}
 
 function head(tab){return `<div class="site-nav"><div class="brand">${LOGO}Квестум</div><div class="row"><span class="mut">${esc(currentUser?.name||'Организатор')}</span><button id="out">Выйти</button></div></div><div class="row">${[['rooms','Мои комнаты'],['stats','Статистика']].map(([k,n])=>`<button data-tab="${k}" class="${k===tab?'pri':''}">${n}</button>`).join('')}</div>`}
 function tabs(){$('#out').onclick=logout;$$('[data-tab]').forEach(b=>b.onclick=()=>cabinet(b.dataset.tab))}
@@ -401,32 +492,51 @@ async function cabinet(tab){
 async function roomsView(){
  const list=await rooms();
  app.innerHTML=head('rooms')+`<form class="card" id="new"><h2>Новая комната</h2><input id="title" placeholder="Например: Информатика, группа ИС-21" maxlength="80" required>${themeSelect('school')}<button class="pri">Создать</button></form>`
- +`<details class="card"><summary style="cursor:pointer;font-weight:700">Перенести комнаты из прежней версии</summary><p class="mut">Если вы раньше входили в кабинет по общему паролю, введите его здесь. Старые комнаты и их задания будут закреплены за вашим новым аккаунтом.</p><form id="claimLegacy"><input id="legacyPass" type="password" autocomplete="current-password" placeholder="Прежний пароль кабинета" required><button class="pri">Перенести прежние комнаты</button></form></details>`
+
  +(list.length?list.map(r=>`<div class="card"><h2>🚪 ${esc(r.title)}</h2><p class="mut">${(THEMES[r.theme]||THEMES.school).n}</p><p class="room-code">КОД ДЛЯ ВХОДА: <b>${esc(r.code||'—')}</b></p><div class="row"><button class="pri" data-edit="${esc(r.id)}">Задания</button><button data-set="${esc(r.id)}">⚙️ Настройки</button><button data-try="${esc(r.id)}">Пройти</button><button data-link="${esc(r.id)}" data-code="${esc(r.code||'')}">Ссылка</button><button class="del" data-del="${esc(r.id)}">Удалить</button></div></div>`).join(''):'<p class="mut">Комнат пока нет. Создайте первую.</p>');
  tabs();
- $('#claimLegacy').onsubmit=async e=>{e.preventDefault();const legacyPass=$('#legacyPass').value;try{const result=await api('claimLegacyRooms',{legacyPass});toast(result.count?'Перенесено комнат: '+result.count:'Старых комнат для переноса не найдено');roomsView()}catch(err){toast(err.message||'Не удалось перенести комнаты')}};
- $('#new').onsubmit=async e=>{e.preventDefault();const title=$('#title').value.trim();if(!title)return;const id=uid();await store.set('rooms/'+id,{title,at:Date.now(),theme:$('#theme').value,cfg:{...cfg}});editRoom(id)};
- $$('[data-edit]').forEach(b=>b.onclick=()=>editRoom(b.dataset.edit));
- $$('[data-set]').forEach(b=>b.onclick=()=>cfgView(b.dataset.set));
+ $('#new').onsubmit=e=>{
+  e.preventDefault();const title=$('#title').value.trim();if(!title)return;
+  const id=uid(),room={id,title,at:Date.now(),theme:$('#theme').value,cfg:{...cfg},ownerId:currentUser.id};
+  if(!queueWrite('saveRoom',{room:id,value:room}))return;
+  roomCache.set(id,room);taskCache.set(id,{items:[],at:Date.now()});
+  roomsCache=[...(roomsCache||[]),room];roomsCacheAt=Date.now();
+  editRoom(id,room,[]);
+ };
+ $$('[data-edit]').forEach(b=>b.onclick=()=>editRoom(b.dataset.edit,roomCache.get(b.dataset.edit)));
+ $$('[data-set]').forEach(b=>b.onclick=()=>cfgView(b.dataset.set,roomCache.get(b.dataset.set)));
  $$('[data-try]').forEach(b=>b.onclick=()=>startRoom(b.dataset.try,true));
  $$('[data-link]').forEach(b=>b.onclick=()=>{const c=location.origin+location.pathname+'#join-'+b.dataset.code;if(navigator.clipboard?.writeText)navigator.clipboard.writeText(c).then(()=>toast('Пригласительная ссылка скопирована'),()=>toast(c));else toast(c)});
- $$('[data-del]').forEach(b=>twoTap(b,async()=>{await store.del('rooms/'+b.dataset.del);roomsView()}));
+ $$('[data-del]').forEach(b=>twoTap(b,async()=>{await store.del('rooms/'+b.dataset.del);roomCache.delete(b.dataset.del);taskCache.delete(b.dataset.del);roomsCache=(roomsCache||[]).filter(x=>x.id!==b.dataset.del);roomsView()}));
 }
-async function editRoom(r){
- const room=await store.get('rooms/'+r),list=place(await tasksOf(r));setTheme(room.theme);
+async function editRoom(r,roomArg=null,listArg=null){
+ let room=roomArg||roomCache.get(String(r)),list;
+ if(Array.isArray(listArg))list=place(listArg);
+ else if(room){list=place(await tasksOf(r))}
+ else{
+  const bundle=await api('getRoomBundle',{room:r});
+  room=bundle?.room;list=place(bundle?.tasks||[]);
+ }
+ if(!room){toast('Комната не найдена');return}
+ roomCache.set(String(r),room);taskCache.set(String(r),{items:list,at:Date.now()});
+ setTheme(room.theme);
  app.innerHTML=`<button id="back">← Комнаты</button><h1>${esc(room.title)}</h1>${scene(list)}<p class="mut">Спрятаны за загадкой: ${LAYOUT[TH.id].chains.map(c=>`<b>${O[c.target][0]}</b> (${c.cover[0]} → ${ITEMS[c.item][0]})`).join(', ')}.</p><p class="mut">Жёлтый знак — в предмете есть задание. Нажмите на предмет, чтобы добавить или изменить.</p>`+list.map((t,i)=>`<div class="card"><div class="mut">${i+1}. ${O[t.obj][0]} · ${TYPES[t.type]} · баллов: ${+t.points}</div><b>${esc(t.q)}</b>${pic(t.img)}<div class="row"><button data-e="${i}">Изменить</button><button class="del" data-d="${i}">Удалить</button></div></div>`).join('')
  +'<button class="pri" id="add">＋ Добавить задание</button>';
  $('#back').onclick=()=>cabinet('rooms');
  const free=Object.keys(OBJ).filter(k=>!list.some(t=>t.obj===k));
- const add=obj=>taskForm(r,{obj,id:uid(),at:Date.now(),type:'choice',q:'',points:1,img:'',options:['',''],correct:[],answers:'',pairs:[['',''],['','']]},list);
+ const add=obj=>taskForm(r,{obj,id:uid(),at:Date.now(),type:'choice',q:'',points:1,img:'',options:['',''],correct:[],answers:'',pairs:[['',''],['','']]},list,room);
  $('#add').onclick=()=>free.length?add(free[0]):toast('Все предметы заняты');
- onItems(k=>{if(k==='door')return toast('Дверь откроется, когда ученик выполнит все задания');const t=list.find(x=>x.obj===k);t?taskForm(r,t,list):add(k)});
- $$('[data-e]').forEach(b=>b.onclick=()=>taskForm(r,list[b.dataset.e],list));
- $$('[data-d]').forEach(b=>twoTap(b,async()=>{await store.del(`rooms/${r}/tasks/${list[b.dataset.d].id}`);editRoom(r)}));
+ onItems(k=>{if(k==='door')return toast('Дверь откроется, когда ученик выполнит все задания');const t=list.find(x=>x.obj===k);t?taskForm(r,t,list,room):add(k)});
+ $$('[data-e]').forEach(b=>b.onclick=()=>taskForm(r,list[b.dataset.e],list,room));
+ $$('[data-d]').forEach(b=>twoTap(b,async()=>{
+  const item=list[b.dataset.d];
+  try{await store.del(`rooms/${r}/tasks/${item.id}`);const next=list.filter(x=>x.id!==item.id);taskCache.set(String(r),{items:next,at:Date.now()});editRoom(r,room,next)}
+  catch(e){toast('Не удалось удалить задание')}
+ }));
 }
 const pic=s=>/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(s||'')?`<img src="${s}" alt="Картинка к заданию">`:'';
 function shrink(file){return new Promise((ok,no)=>{const url=URL.createObjectURL(file),im=new Image();im.onload=()=>{let w=800,q=.82,out;do{const k=Math.min(1,w/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.max(1,im.width*k|0);c.height=Math.max(1,im.height*k|0);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);out=c.toDataURL('image/jpeg',q);w*=.8;q-=.05}while(out.length>180000&&w>100);URL.revokeObjectURL(url);ok(out)};im.onerror=no;im.src=url})}
-function taskForm(r,src,list){
+function taskForm(r,src,list,room){
  const t=JSON.parse(JSON.stringify({options:['',''],correct:[],answers:'',pairs:[['',''],['','']],...src}));
  const paint=()=>{
   let body='';
@@ -435,7 +545,7 @@ function taskForm(r,src,list){
   if(t.type==='match')body='<div class="mut">Пары: слева и то, что ему соответствует</div>'+t.pairs.map((p,i)=>`<div class="opt"><input type="text" data-l="${i}" value="${esc(p[0])}" placeholder="Слева"><input type="text" data-r="${i}" value="${esc(p[1])}" placeholder="Справа"></div>`).join('')+'<button type="button" id="more">＋ Пара</button>';
   app.innerHTML=`<button id="back">← Назад</button><form class="card" id="tf"><h2>Задание</h2><label>В каком предмете<select id="obj">${Object.entries(O).filter(([k])=>k===t.obj||!list.some(x=>x.obj===k)).map(([k,o])=>`<option value="${k}" ${k===t.obj?'selected':''}>${o[0]}</option>`).join('')}</select></label><label>Тип<select id="type">${Object.entries(TYPES).map(([k,n])=>`<option value="${k}" ${k===t.type?'selected':''}>${n}</option>`).join('')}</select></label><label>Вопрос<textarea id="q" rows="3" maxlength="1000">${esc(t.q)}</textarea></label><label>Баллы<input type="number" id="pts" min="1" max="100" value="${+t.points}"></label><div>Картинка (необязательно)<br><input type="file" id="file" accept="image/*">${pic(t.img)}${t.img?'<button type="button" class="del" id="noimg">Убрать картинку</button>':''}</div><hr>${body}<p><button class="pri">Сохранить</button></p></form>`;
   const read=()=>{t.obj=$('#obj').value;t.q=$('#q').value;t.points=Math.max(1,+$('#pts').value||1);$$('[data-o]').forEach(e=>t.options[e.dataset.o]=e.value);if($('[data-c]'))t.correct=$$('[data-c]').filter(e=>e.checked).map(e=>+e.dataset.c);if($('#ans'))t.answers=$('#ans').value;$$('[data-l]').forEach(e=>t.pairs[e.dataset.l][0]=e.value);$$('[data-r]').forEach(e=>t.pairs[e.dataset.r][1]=e.value)};
-  $('#back').onclick=()=>editRoom(r);
+  $('#back').onclick=()=>editRoom(r,room,list);
   $('#type').onchange=e=>{read();t.type=e.target.value;paint()};
   if($('#more'))$('#more').onclick=()=>{read();t.type==='choice'?t.options.push(''):t.pairs.push(['','']);paint()};
   $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;read();try{t.img=await shrink(f);paint()}catch(x){toast('Не удалось открыть картинку')}};
@@ -447,15 +557,20 @@ function taskForm(r,src,list){
    if(t.type==='choice'){const keep=t.options.map((o,i)=>[o.trim(),t.correct.includes(i)]).filter(x=>x[0]);d.options=keep.map(x=>x[0]);d.correct=keep.flatMap((x,i)=>x[1]?[i]:[]);if(keep.length<2||!d.correct.length)return toast('Нужно 2+ варианта и хотя бы один правильный')}
    if(t.type==='text'){d.answers=t.answers.trim();if(!d.answers.split(';').some(norm))return toast('Впишите правильный ответ')}
    if(t.type==='match'){d.pairs=t.pairs.filter(p=>p[0].trim()&&p[1].trim()).map(p=>({l:p[0].trim(),r:p[1].trim()}));if(d.pairs.length<2)return toast('Нужно минимум 2 пары')}
-   try{await store.set(`rooms/${r}/tasks/${t.id}`,d);editRoom(r)}catch(x){toast('Не удалось сохранить')}
+   const saved={...d,id:t.id};
+   const next=list.some(x=>x.id===t.id)?list.map(x=>x.id===t.id?saved:x):[...list,saved];
+   taskCache.set(String(r),{items:next,at:Date.now()});
+   if(!queueWrite('saveTask',{room:r,task:t.id,value:d}))return;
+   editRoom(r,room,next);
   };
  };
  if(Array.isArray(t.pairs)&&t.pairs[0]&&!Array.isArray(t.pairs[0]))t.pairs=t.pairs.map(p=>[p.l,p.r]);
  paint();
 }
 const roomCfg=room=>({...cfg,...room.cfg});
-async function cfgView(r){
- const room=await store.get('rooms/'+r),s=roomCfg(room);let th=room.theme||'school';
+async function cfgView(r,roomArg=null){
+ const room=roomArg||roomCache.get(String(r))||await store.get('rooms/'+r),s=roomCfg(room);let th=room.theme||'school';
+ roomCache.set(String(r),room);
  const c=(k,n)=>`<label class="opt"><input type="checkbox" data-k="${k}" ${s[k]?'checked':''}> ${n}</label>`;
  app.innerHTML=`<button id="back">← Комнаты</button><h1>⚙️ ${esc(room.title)}</h1><form class="card" id="cf"><label>Название<input id="nm" maxlength="80" value="${esc(room.title)}" required></label>${themeSelect(th)}<div id="prev"></div><h2>Что спрашивать у студента</h2>${c('first','Имя')}${c('last','Фамилия')}${c('group','Группа')}<h2>Результат</h2>${c('show','Показывать студенту баллы и оценку')}<h2>Шкала оценок, % баллов</h2>${[5,4,3].map(g=>`<label>Оценка ${g} — от<input type="number" data-g="g${g}" min="0" max="100" value="${+s['g'+g]}"></label>`).join('')}<div class="mut">Всё, что ниже — оценка 2. Настройки действуют только для этой комнаты.</div><p><button class="pri">Сохранить</button></p></form>`;
  const list=await tasksOf(r);
@@ -463,7 +578,7 @@ async function cfgView(r){
  preview();
  $('#theme').onchange=e=>{th=e.target.value;preview()};
  $('#back').onclick=()=>cabinet('rooms');
- $('#cf').onsubmit=async e=>{e.preventDefault();const n={};$$('[data-k]').forEach(x=>n[x.dataset.k]=x.checked);$$('[data-g]').forEach(x=>n[x.dataset.g]=+x.value);if(!(n.g5>=n.g4&&n.g4>=n.g3))return toast('Пороги должны идти по убыванию: 5, 4, 3');const title=$('#nm').value.trim();if(!title)return toast('Введите название');try{await store.set('rooms/'+r,{title,at:room.at,theme:th,cfg:n});toast('Настройки комнаты сохранены');cabinet('rooms')}catch(x){toast('Не удалось сохранить')}};
+ $('#cf').onsubmit=async e=>{e.preventDefault();const n={};$$('[data-k]').forEach(x=>n[x.dataset.k]=x.checked);$$('[data-g]').forEach(x=>n[x.dataset.g]=+x.value);if(!(n.g5>=n.g4&&n.g4>=n.g3))return toast('Пороги должны идти по убыванию: 5, 4, 3');const title=$('#nm').value.trim();if(!title)return toast('Введите название');const updated={...room,title,at:room.at,theme:th,cfg:n};if(!queueWrite('saveRoom',{room:r,value:updated}))return;roomCache.set(String(r),updated);roomsCache=(roomsCache||[]).map(x=>x.id===r?updated:x);cabinet('rooms')};
 }
 const dur=s=>!s?'—':(s>=3600?Math.floor(s/3600)+' ч ':'')+Math.floor(s%3600/60)+' мин '+s%60+' с';
 const COLS=['Фамилия','Имя','Группа (класс)','Время прохождения','Баллы','Оценка','Дата ответа'];
@@ -520,7 +635,8 @@ async function startRoom(r,preview,lookup='code'){
  const home=()=>{ss.del('qlast');history.replaceState(null,'',location.pathname);preview?cabinet('rooms'):studentHome()};
  app.innerHTML='<div class="card">Загрузка комнаты…</div>';
  let data;
- try{data=preview?{room:await store.get('rooms/'+r),tasks:(await tasksOf(r)).map(pub)}:await api('room',lookup==='code'?{code:r}:{room:r})}catch(e){app.innerHTML='<div class="card"><p>Не удалось загрузить комнату.</p><p class="mut">'+esc(e.message||'Проверьте код и подключение к интернету')+'</p><button id="back">На главную</button></div>';$('#back').onclick=home;return}
+ try{data=preview?await api('getRoomBundle',{room:r}):await api('room',lookup==='code'?{code:r}:{room:r})
+  if(preview&&data)data={room:data.room,tasks:(data.tasks||[]).map(pub)}}catch(e){app.innerHTML='<div class="card"><p>Не удалось загрузить комнату.</p><p class="mut">'+esc(e.message||'Проверьте код и подключение к интернету')+'</p><button id="back">На главную</button></div>';$('#back').onclick=home;return}
  const room=data?.room;
  if(!room){toast('Комната не найдена');ss.del('qp-'+r);return home()}
  const roomId=String(room.id||r);
