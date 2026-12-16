@@ -692,9 +692,10 @@ async function startRoom(r,preview,lookup='code'){
  }
  function lock(){
   if(!/^\d+$/.test(doorCode)||doorCode.length!==list.length)return toast('Учитель ещё не настроил код двери. Обратитесь к нему.');
-  app.innerHTML=`<button id="back">← В комнату</button><form class="card" id="lk"><h2>🔐 Кодовый замок</h2><p>Введите цифры, которые вы собрали, выполняя задания.</p><input id="cd" inputmode="numeric" autocomplete="off" maxlength="${list.length}" aria-label="Код"><button class="pri">Открыть дверь</button></form>`;
+  const assembledCode=list.map((t,i)=>ans[t.id]!==undefined?digit(i):'').join('');
+  app.innerHTML=`<button id="back">← В комнату</button><form class="card" id="lk"><h2>🔐 Кодовый замок</h2><p>Введите цифры, которые вы собрали, выполняя задания.</p><div class="card" style="margin:12px 0;padding:16px;text-align:center;background:var(--soft,rgba(127,127,127,.10))"><div class="mut" style="font-size:12px;margin-bottom:8px">СОБРАННЫЙ КОД</div><div style="font-size:30px;font-weight:800;letter-spacing:.28em;font-variant-numeric:tabular-nums">${esc(assembledCode.split('').join(' '))}</div><div class="mut" style="font-size:12px;margin-top:8px">Собрано цифр: ${answered()} из ${list.length}</div></div><input id="cd" type="text" inputmode="numeric" autocomplete="off" maxlength="${list.length}" aria-label="Код" value="${esc(assembledCode)}"><button class="pri">Открыть дверь</button></form>`;
   $('#back').onclick=hall;
-  $('#lk').onsubmit=e=>{e.preventDefault();$('#cd').value.replace(/\D/g,'')===list.map((t,i)=>digit(i)).join('')?finish($('#cd').value.replace(/\D/g,'')):toast('Неверный код')};
+  $('#lk').onsubmit=e=>{e.preventDefault();const entered=$('#cd').value.replace(/\D/g,'');entered===assembledCode?finish(entered):toast('Неверный код')};
  }
  function show(i){
   const t=list[i];let body='',get;
