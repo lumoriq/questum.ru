@@ -657,19 +657,26 @@ async function startRoom(r,preview,lookup='code'){
  if(!list.length){toast('В комнате пока нет заданий');return home()}
  const key='qp-'+roomId;
  let who={first:'',last:'',group:''},ans={},st=freshState(),rid=uid(),start=0;
- const save=()=>{if(preview)return;ss.set(key,{who,ans,st:{...st,sel:null},rid,start});ss.set('qlast',roomId)};
+ const save=()=>{if(preview)return;ss.set(key,{who,ans,st:{...st,sel:null},rid,start,lastActivity:Date.now()});ss.set('qlast',roomId)};
  const doorCode=String(room.doorCode||''),digit=i=>doorCode[i]||'?',answered=()=>list.filter(t=>ans[t.id]!==undefined).length;
  const saved=!preview&&ss.get(key);
  if(saved){
-  app.innerHTML=`<div class="card"><h2>С возвращением!</h2><p>Комната «${esc(room.title)}»${saved.who.first?', '+esc(saved.who.first):''}. Хочешь продолжить или начать всё заново?</p><div class="row"><button class="pri" id="go">Продолжить</button><button id="again">Начать заново</button></div></div>`;
-  $('#go').onclick=()=>{({who,ans,st,rid}=saved);start=saved.start||Date.now();ss.set('qlast',roomId);hall()};
+  app.innerHTML=`<div class="card"><h2>С возвращением!</h2><p>Комната «${esc(room.title)}»${saved.who.first?', '+esc(saved.who.first):''}. Хочешь продолжить или начать всё заново?</p><div class="row"><button class="pri" id="go">Продолжить</button><button id="again">Начать заново</button></div><p class="mut">Незавершённое прохождение хранится 24 часа с последней активности.</p></div>`;
+  $('#go').onclick=async()=>{
+   const go=$('#go');go.disabled=true;go.textContent='Проверяем прохождение…';
+   try{
+    const state=await api('touchProgress',{room:roomId,rid:saved.rid});
+    if(!state||!state.active){ss.del(key);ss.del('qlast');toast('Срок прохождения истёк. Начните квест заново.');return startRoom(r,false)}
+    ({who,ans,st,rid}=saved);start=saved.start||Date.now();save();hall();
+   }catch(e){go.disabled=false;go.textContent='Продолжить';toast(e.message||'Не удалось восстановить прохождение')}
+  };
   $('#again').onclick=()=>{ss.del(key);startRoom(r,false)};
   return;
  }
  const fields=[['first','Имя'],['last','Фамилия'],['group','Группа']].filter(f=>rc[f[0]]);
  app.innerHTML=`<button id="back">← Выйти</button><h1>🚪 ${esc(room.title)}</h1><form class="card" id="who">${preview?'<p class="mut">Пробный режим: результат не сохраняется.</p>':''}<div class="mut">Заданий: ${list.length}. Учитель увидит введённые данные и результат.</div>${fields.map(([k,n])=>`<label>${n}<input id="${k}" maxlength="60" required></label>`).join('')}<button class="pri">Начать</button></form>`;
  $('#back').onclick=home;
- $('#who').onsubmit=e=>{e.preventDefault();fields.forEach(([k])=>who[k]=$('#'+k).value.trim());start=Date.now();save();hall()};
+ $('#who').onsubmit=async e=>{e.preventDefault();fields.forEach(([k])=>who[k]=$('#'+k).value.trim());start=Date.now();if(!preview){const begin=$('#who button.pri');begin.disabled=true;begin.textContent='Начинаем…';try{await api('startProgress',{room:roomId,rid,who})}catch(err){begin.disabled=false;begin.textContent='Начать';toast(err.message||'Не удалось создать прохождение');return}}save();hall()};
  function hall(){
   save();
   const n=answered(),done=list.map(t=>ans[t.id]!==undefined),y=scrollY;
