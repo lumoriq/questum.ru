@@ -694,7 +694,7 @@ async function startRoom(r,preview,lookup='code'){
   if(!/^\d+$/.test(doorCode)||doorCode.length!==list.length)return toast('Учитель ещё не настроил код двери. Обратитесь к нему.');
   app.innerHTML=`<button id="back">← В комнату</button><form class="card" id="lk"><h2>🔐 Кодовый замок</h2><p>Введите цифры, которые вы собрали, выполняя задания.</p><input id="cd" inputmode="numeric" autocomplete="off" maxlength="${list.length}" aria-label="Код"><button class="pri">Открыть дверь</button></form>`;
   $('#back').onclick=hall;
-  $('#lk').onsubmit=e=>{e.preventDefault();$('#cd').value.replace(/\D/g,'')===list.map((t,i)=>digit(i)).join('')?finish():toast('Неверный код')};
+  $('#lk').onsubmit=e=>{e.preventDefault();$('#cd').value.replace(/\D/g,'')===list.map((t,i)=>digit(i)).join('')?finish($('#cd').value.replace(/\D/g,'')):toast('Неверный код')};
  }
  function show(i){
   const t=list[i];let body='',get;
@@ -722,19 +722,23 @@ async function startRoom(r,preview,lookup='code'){
   onresize=marks;
   $$('[data-l]').forEach(b=>b.onclick=()=>{sel=b.dataset.l;delete link[sel];marks()});
   $$('[data-r]').forEach(b=>b.onclick=()=>{if(sel===null)return toast('Сначала выберите слева');for(const k in link)if(link[k]===b.dataset.r)delete link[k];link[sel]=b.dataset.r;sel=null;marks()});
-  $('#f').onsubmit=e=>{e.preventDefault();let v,done=false;
+  $('#f').onsubmit=async e=>{e.preventDefault();let v,done=false;
    if(t.type==='choice'){v=$$('[name=o]:checked').map(x=>+x.value);done=v.length>0}
    if(t.type==='text'){v=$('#a').value.trim();done=!!v}
    if(t.type==='match'){done=Object.keys(link).length===t.lefts.length;v={};for(const k in link)v[k]=t.rights[link[k]]}
    if(!done)return toast('Сначала дайте полный ответ');
-   ans[t.id]=v;toast('Ответ принят. Цифра кода: '+digit(i));hall();
+   const submitButton=$('#f button.pri');if(submitButton){submitButton.disabled=true;submitButton.textContent='Сохраняю…'}
+   try{
+    if(!preview)await api('recordTask',{room:roomId,rid,task:t.id,answer:v});
+    ans[t.id]=v;toast('Ответ принят. Цифра кода: '+digit(i));hall();
+   }catch(err){if(submitButton){submitButton.disabled=false;submitButton.textContent='Ответить'}toast(err.message||'Не удалось сохранить выполнение. Попробуйте ещё раз.')}
   };
  }
- async function finish(){
+ async function finish(enteredDoorCode=''){
   app.innerHTML='<div class="card">Сохраняю результат…</div>';
   let res;
-  try{res=await api(preview?'grade':'submit',{room:roomId,who,answers:ans,rid,sec:Math.round((Date.now()-start)/1000)})}
-  catch(e){app.innerHTML='<div class="card"><p>Результат пока не отправлен. Проверьте интернет.</p><button class="pri" id="re">Отправить ещё раз</button></div>';$('#re').onclick=finish;return}
+  try{res=await api(preview?'grade':'submit',{room:roomId,who,answers:ans,rid,doorCode:enteredDoorCode,sec:Math.round((Date.now()-start)/1000)})}
+  catch(e){app.innerHTML='<div class="card"><p>Результат пока не отправлен. Проверьте интернет.</p><button class="pri" id="re">Отправить ещё раз</button></div>';$('#re').onclick=()=>finish(enteredDoorCode);return}
   if(!preview){ss.del(key);ss.del('qlast')}
   app.innerHTML=`<div class="card"><h2>🎉 Дверь открыта!</h2>${res.grade?`<p>Правильных ответов: <b>${res.right} из ${res.total}</b><br>Баллы: <b>${res.pts} из ${res.max}</b><br>Оценка: <b style="font-size:28px">${res.grade}</b></p>`:''}<p class="mut">${preview?'Пробный режим: результат не сохранён.':'Результат отправлен учителю.'}</p><p><button class="pri" id="home">Готово</button></p></div>`;
   $('#home').onclick=home;
