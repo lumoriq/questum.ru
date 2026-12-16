@@ -545,7 +545,7 @@ async function editRoom(r,roomArg=null,listArg=null){
   catch(e){toast('Не удалось удалить задание')}
  }));
 }
-const pic=s=>/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(s||'')?`<img src="${s}" alt="Картинка к заданию">`:'';
+const pic=s=>{s=String(s||'');const ok=/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(s)||/^https:\/\/drive\.google\.com\/(thumbnail|uc)\?/.test(s);return ok?`<img src="${esc(s)}" alt="Картинка к заданию" loading="lazy">`:''};
 function shrink(file){return new Promise((ok,no)=>{const url=URL.createObjectURL(file),im=new Image();im.onload=()=>{let w=800,q=.82,out;do{const k=Math.min(1,w/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.max(1,im.width*k|0);c.height=Math.max(1,im.height*k|0);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);out=c.toDataURL('image/jpeg',q);w*=.8;q-=.05}while(out.length>180000&&w>100);URL.revokeObjectURL(url);ok(out)};im.onerror=no;im.src=url})}
 function taskForm(r,src,list,room){
  const t=JSON.parse(JSON.stringify({options:['',''],correct:[],answers:'',pairs:[['',''],['','']],...src}));
