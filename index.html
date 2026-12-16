@@ -104,6 +104,7 @@ const $=s=>app.querySelector(s),$$=s=>[...app.querySelectorAll(s)];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 const norm=s=>String(s).toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim();
+const answerVariants=s=>String(s??'').replace(/(^|\s)или(?=\s|$)/gi,'$1\n').split(/[;\r\n]+/).map(norm).filter(x=>x&&x!=='или');
 let tt;function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',3500)}
 const TYPES={choice:'Выбрать ответ',text:'Написать ответ',match:'Соединить'};
 const DEF={first:true,last:true,group:true,show:true,g5:90,g4:75,g3:50};
@@ -134,8 +135,18 @@ async function runWriteQueue(){
    const q=ss.get('qwritequeue');
    if(!q||q.ownerId!==currentUser.id||!q.items?.length)break;
    const item=q.items[0];
-   try{await api(item.action,item.data)}
+   let result;
+   try{result=await api(item.action,item.data)}
    catch(e){break}
+   if(item.action==='saveRoom'&&result?.code&&item.data?.room){
+    const id=String(item.data.room);
+    const cached=roomCache.get(id)||item.data.value||{};
+    const updated={...cached,code:result.code};
+    roomCache.set(id,updated);
+    roomsCache=(roomsCache||[]).map(r=>String(r.id)===id?updated:r);
+    const codeNode=$$('[data-room-code]').find(node=>node.dataset.roomCode===id);
+    if(codeNode)codeNode.textContent=result.code;
+   }
    const latest=ss.get('qwritequeue')||q;
    if(latest.ownerId!==currentUser.id)break;
    latest.items=(latest.items||[]).filter(x=>x.id!==item.id);
@@ -493,7 +504,7 @@ async function roomsView(){
  const list=await rooms();
  app.innerHTML=head('rooms')+`<form class="card" id="new"><h2>Новая комната</h2><input id="title" placeholder="Например: Информатика, группа ИС-21" maxlength="80" required>${themeSelect('school')}<button class="pri">Создать</button></form>`
 
- +(list.length?list.map(r=>`<div class="card"><h2>🚪 ${esc(r.title)}</h2><p class="mut">${(THEMES[r.theme]||THEMES.school).n}</p><p class="room-code">КОД ДЛЯ ВХОДА: <b>${esc(r.code||'—')}</b></p><div class="row"><button class="pri" data-edit="${esc(r.id)}">Задания</button><button data-set="${esc(r.id)}">⚙️ Настройки</button><button data-try="${esc(r.id)}">Пройти</button><button data-link="${esc(r.id)}" data-code="${esc(r.code||'')}">Ссылка</button><button class="del" data-del="${esc(r.id)}">Удалить</button></div></div>`).join(''):'<p class="mut">Комнат пока нет. Создайте первую.</p>');
+ +(list.length?list.map(r=>`<div class="card"><h2>🚪 ${esc(r.title)}</h2><p class="mut">${(THEMES[r.theme]||THEMES.school).n}</p><p class="room-code">КОД ДЛЯ ВХОДА: <b data-room-code="${esc(r.id)}">${esc(r.code||'—')}</b></p><div class="row"><button class="pri" data-edit="${esc(r.id)}">Задания</button><button data-set="${esc(r.id)}">⚙️ Настройки</button><button data-try="${esc(r.id)}">Пройти</button><button data-link="${esc(r.id)}" data-code="${esc(r.code||'')}">Ссылка</button><button class="del" data-del="${esc(r.id)}">Удалить</button></div></div>`).join(''):'<p class="mut">Комнат пока нет. Создайте первую.</p>');
  tabs();
  $('#new').onsubmit=e=>{
   e.preventDefault();const title=$('#title').value.trim();if(!title)return;
@@ -541,7 +552,8 @@ function taskForm(r,src,list,room){
  const paint=()=>{
   let body='';
   if(t.type==='choice')body='<div class="mut">Отметьте правильные варианты</div>'+t.options.map((o,i)=>`<div class="opt"><input type="checkbox" data-c="${i}" ${t.correct.includes(i)?'checked':''} aria-label="Правильный"><input type="text" data-o="${i}" value="${esc(o)}" placeholder="Вариант ${i+1}"></div>`).join('')+'<button type="button" id="more">＋ Вариант</button>';
-  if(t.type==='text')body=`<div class="mut">Правильный ответ. Несколько вариантов — через ;</div><input id="ans" value="${esc(t.answers)}">`;
+  if(t.type==='text')body=`<div class="mut">Правильные ответы: каждый с новой строки или через «или». Регистр букв не важен.</div><textarea id="ans" rows="3" placeholder="Ответ 1&#10;или
+Ответ 2">${esc(t.answers)}</textarea>`;
   if(t.type==='match')body='<div class="mut">Пары: слева и то, что ему соответствует</div>'+t.pairs.map((p,i)=>`<div class="opt"><input type="text" data-l="${i}" value="${esc(p[0])}" placeholder="Слева"><input type="text" data-r="${i}" value="${esc(p[1])}" placeholder="Справа"></div>`).join('')+'<button type="button" id="more">＋ Пара</button>';
   app.innerHTML=`<button id="back">← Назад</button><form class="card" id="tf"><h2>Задание</h2><label>В каком предмете<select id="obj">${Object.entries(O).filter(([k])=>k===t.obj||!list.some(x=>x.obj===k)).map(([k,o])=>`<option value="${k}" ${k===t.obj?'selected':''}>${o[0]}</option>`).join('')}</select></label><label>Тип<select id="type">${Object.entries(TYPES).map(([k,n])=>`<option value="${k}" ${k===t.type?'selected':''}>${n}</option>`).join('')}</select></label><label>Вопрос<textarea id="q" rows="3" maxlength="1000">${esc(t.q)}</textarea></label><label>Баллы<input type="number" id="pts" min="1" max="100" value="${+t.points}"></label><div>Картинка (необязательно)<br><input type="file" id="file" accept="image/*">${pic(t.img)}${t.img?'<button type="button" class="del" id="noimg">Убрать картинку</button>':''}</div><hr>${body}<p><button class="pri">Сохранить</button></p></form>`;
   const read=()=>{t.obj=$('#obj').value;t.q=$('#q').value;t.points=Math.max(1,+$('#pts').value||1);$$('[data-o]').forEach(e=>t.options[e.dataset.o]=e.value);if($('[data-c]'))t.correct=$$('[data-c]').filter(e=>e.checked).map(e=>+e.dataset.c);if($('#ans'))t.answers=$('#ans').value;$$('[data-l]').forEach(e=>t.pairs[e.dataset.l][0]=e.value);$$('[data-r]').forEach(e=>t.pairs[e.dataset.r][1]=e.value)};
@@ -555,7 +567,7 @@ function taskForm(r,src,list,room){
    const d={obj:t.obj,type:t.type,q:t.q.trim(),points:t.points,img:t.img,at:t.at};
    if(!d.q)return toast('Напишите вопрос');
    if(t.type==='choice'){const keep=t.options.map((o,i)=>[o.trim(),t.correct.includes(i)]).filter(x=>x[0]);d.options=keep.map(x=>x[0]);d.correct=keep.flatMap((x,i)=>x[1]?[i]:[]);if(keep.length<2||!d.correct.length)return toast('Нужно 2+ варианта и хотя бы один правильный')}
-   if(t.type==='text'){d.answers=t.answers.trim();if(!d.answers.split(';').some(norm))return toast('Впишите правильный ответ')}
+   if(t.type==='text'){d.answers=t.answers.trim();if(!answerVariants(d.answers).length)return toast('Впишите хотя бы один правильный ответ')}
    if(t.type==='match'){d.pairs=t.pairs.filter(p=>p[0].trim()&&p[1].trim()).map(p=>({l:p[0].trim(),r:p[1].trim()}));if(d.pairs.length<2)return toast('Нужно минимум 2 пары')}
    const saved={...d,id:t.id};
    const next=list.some(x=>x.id===t.id)?list.map(x=>x.id===t.id?saved:x):[...list,saved];
