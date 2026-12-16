@@ -6,6 +6,8 @@
 <title>Квестум — квест-комнаты для уроков</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%2240%20212%2072%2072%22%3E%3Crect%20x%3D%2240%22%20y%3D%22212%22%20width%3D%2272%22%20height%3D%2272%22%20rx%3D%2216%22%20fill%3D%22%236d28d9%22/%3E%3Cpath%20d%3D%22M62%20228v40M62%20250l26-22M70%20243l22%2025%22%20stroke%3D%22%23fff%22%20stroke-width%3D%228%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22/%3E%3Ccircle%20cx%3D%2295%22%20cy%3D%22231%22%20r%3D%226%22%20fill%3D%22%23facc15%22/%3E%3C/svg%3E">
 <meta name="description" content="Кабинет учителя для создания квест-комнат с заданиями: соединить пары, написать ответ, выбрать ответ, с картинками. Студенты проходят комнату, а преподаватель видит статистику, баллы и оценки.">
+<script src="https://unpkg.com/@vkid/sdk@<3.0.0/dist-sdk/umd/index.js"></script>
+<script src="https://yastatic.net/s3/passport-sdk/autofill/v1/sdk-suggest-with-polyfills-latest.js"></script>
 <style>
 :root{--bg:#f3f1ea;--card:#fff;--ink:#1d2b27;--mut:#66756f;--line:#d9d5c8;--acc:#1f6f54;--bad:#b3362c}
 @media(prefers-color-scheme:dark){:root{--bg:#14201c;--card:#1d2b27;--ink:#f0eee4;--mut:#9db0a8;--line:#35473f;--acc:#3fa47f;--bad:#f07a70}}
@@ -23,12 +25,10 @@ button{min-height:42px}
 .hero h1{font-size:clamp(34px,5.6vw,62px);line-height:1.04;letter-spacing:-1.7px;max-width:720px;margin:0 0 18px}
 .hero-copy>p{font-size:18px;line-height:1.65;color:var(--mut);max-width:680px;margin:0 0 24px}
 .hero-side h2{font-size:22px;margin-bottom:6px}
-.auth-buttons{display:grid;gap:10px;margin-top:18px}
-.oauth-btn{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;padding:13px 16px;font-weight:750;border-radius:12px}
-.oauth-btn.vk{background:#0077ff;color:#fff;border-color:#0077ff}
-.oauth-btn.yandex{background:#fff;color:#222;border-color:#d6d6d6}
-.oauth-mark{display:grid;place-items:center;width:25px;height:25px;border-radius:7px;background:#fff;color:#0077ff;font-weight:900}
-.oauth-mark.ya{background:#ffdb4d;color:#111}
+.auth-buttons{display:grid;gap:14px;margin-top:18px}
+.auth-provider{min-height:44px;display:flex;align-items:center;justify-content:center;width:100%;}
+.auth-provider>div{width:100%;min-height:44px;display:flex;align-items:center;justify-content:center}
+.auth-note{margin-top:10px;color:var(--mut);font-size:13px}
 .feature-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:18px 0 28px}
 .feature{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;min-height:145px}
 .feature-icon{font-size:24px;margin-bottom:10px}
@@ -109,13 +109,71 @@ async function api(action,data={}){
  if(!r.ok){toast(r.error);throw new Error(r.error)}
  return r.data;
 }
-async function beginOAuth(provider,intent='login'){
+const VK_APP_ID=54971558;
+const YANDEX_CLIENT_ID='cd3adeebad8448f7b8137d6783736fb3';
+const SITE_URL='https://lumoriq.github.io/questum.ru/';
+const YANDEX_TOKEN_URL='https://lumoriq.github.io/questum.ru/yandex-token.html';
+const YANDEX_TOKEN_ORIGIN='https://lumoriq.github.io';
+let vkWidget=null,yandexWidgetBusy=false;
+function saveAuthResult(result){
+ if(!result||!result.token||!result.user)throw new Error('Сервер не вернул данные аккаунта');
+ authToken=result.token;currentUser=result.user;
+ try{sessionStorage.setItem('qtoken',authToken)}catch(e){}
+ studentHome();
+}
+async function beginVK(intent='login'){
+ const container=$('#vk-widget');
+ if(!container)return;
+ if(!window.VKIDSDK){toast('Не удалось загрузить официальный виджет VK ID. Обновите страницу.');return}
+ container.innerHTML='<span class="mut">Подключаем VK ID…</span>';
  try{
-  const result=await api('oauthStart',{provider,intent});
-  if(!result||!result.url||!result.state)throw new Error('Сервер не вернул параметры авторизации');
-  try{sessionStorage.setItem('qoauthstate',result.state)}catch(e){}
-  location.assign(result.url);
- }catch(e){toast(e.message||'Не удалось начать вход')}
+  const flow=await api('oauthStart',{provider:'vk',intent});
+  if(!flow||!flow.state||!flow.verifier)throw new Error('Сервер не подготовил безопасный вход VK ID');
+  const VKID=window.VKIDSDK;
+  VKID.Config.init({app:VK_APP_ID,redirectUrl:SITE_URL,responseMode:VKID.ConfigResponseMode.Callback,source:VKID.ConfigSource.LOWCODE,scope:'',state:flow.state,codeVerifier:flow.verifier});
+  container.innerHTML='';
+  const oneTap=new VKID.OneTap();
+  vkWidget=oneTap.render({container:container,showAlternativeLogin:true})
+   .on(VKID.WidgetEvents.ERROR,error=>{console.error('VK ID widget:',error);toast('Ошибка виджета VK ID. Попробуйте ещё раз.')})
+   .on(VKID.OneTapInternalEvents.LOGIN_SUCCESS,payload=>{
+    const code=payload.code,deviceId=payload.device_id;
+    VKID.Auth.exchangeCode(code,deviceId)
+     .then(async data=>{
+      const token=data&&data.access_token;
+      if(!token)throw new Error('VK ID не вернул токен доступа');
+      const result=await api('vkToken',{access_token:token,state:flow.state});
+      saveAuthResult(result);
+     })
+     .catch(error=>{console.error('VK ID exchange:',error);toast(error.message||'Не удалось завершить вход через VK ID')});
+   });
+ }catch(error){
+  console.error(error);container.innerHTML='';toast(error.message||'Не удалось подключить VK ID');
+ }
+}
+async function beginYandex(intent='login'){
+ const container=$('#yandex-widget');
+ if(!container||yandexWidgetBusy)return;
+ if(!window.YaAuthSuggest){toast('Не удалось загрузить официальный виджет Яндекс ID. Обновите страницу.');return}
+ yandexWidgetBusy=true;container.innerHTML='<span class="mut">Подключаем Яндекс ID…</span>';
+ try{
+  const suggest=await window.YaAuthSuggest.init(
+   {client_id:YANDEX_CLIENT_ID,response_type:'token',redirect_uri:YANDEX_TOKEN_URL},
+   YANDEX_TOKEN_ORIGIN,
+   {view:'button',parentId:'yandex-widget',buttonView:'main',buttonTheme:'light',buttonSize:'m',buttonBorderRadius:12}
+  );
+  const data=await suggest.handler();
+  const accessToken=data&& (data.access_token||data.token);
+  if(!accessToken)throw new Error('Яндекс ID не вернул токен доступа');
+  const result=await api('yandexToken',{access_token:accessToken,intent:intent});
+  saveAuthResult(result);
+ }catch(error){
+  console.error('Yandex ID:',error);container.innerHTML='';toast(error.message||'Не удалось завершить вход через Яндекс ID');
+ }finally{yandexWidgetBusy=false}
+}
+function setupAuthWidgets(){
+ const linked=currentUser?.providers||[];
+ if(!linked.includes('vk'))beginVK(currentUser?'link':'login');
+ if(!linked.includes('yandex'))beginYandex(currentUser?'link':'login');
 }
 async function logout(){
  try{if(authToken)await api('logout')}catch(e){}
@@ -439,8 +497,8 @@ async function statsView(){
 }
 async function studentHome(){
  const linked=currentUser?.providers||[];
- const linkButtons=currentUser?`${linked.includes('vk')?'':`<button id="linkvk">Привязать VK ID</button>`}${linked.includes('yandex')?'':`<button id="linkya">Привязать Яндекс ID</button>`}`:'';
- const account=currentUser?`<div class="account-chip">${currentUser.avatar?`<img class="account-avatar" src="${esc(currentUser.avatar)}" alt="">`:'<div class="account-avatar" aria-hidden="true"></div>'}<div><b>${esc(currentUser.name||'Пользователь')}</b><div class="mut">${esc(currentUser.email||'Аккаунт Квестума')}</div><div class="mut">Подключено: ${linked.map(x=>x==='vk'?'VK ID':'Яндекс ID').join(', ')||'—'}</div></div></div><div class="row" style="margin-top:14px"><button class="pri" id="cabinet">Кабинет организатора</button><button id="out">Выйти</button></div>${linkButtons?`<div class="row" style="margin-top:10px">${linkButtons}</div>`:''}`:`<h2>Войдите любым удобным способом</h2><p class="mut">При первом входе аккаунт Квестума создастся автоматически. Отдельный пароль придумывать не нужно.</p><div class="auth-buttons"><button class="oauth-btn vk" id="vk"><span class="oauth-mark">ᴠκ</span>Продолжить через VK ID</button><button class="oauth-btn yandex" id="ya"><span class="oauth-mark ya">Я</span>Продолжить через Яндекс ID</button></div>`;
+ const linkWidgets=currentUser&&(!linked.includes('vk')||!linked.includes('yandex'))?`<div class="auth-buttons">${linked.includes('vk')?'':`<div class="auth-provider"><div id="vk-widget"></div></div>`}${linked.includes('yandex')?'':`<div class="auth-provider"><div id="yandex-widget"></div></div>`}</div>`:'';
+ const account=currentUser?`<div class="account-chip">${currentUser.avatar?`<img class="account-avatar" src="${esc(currentUser.avatar)}" alt="">`:'<div class="account-avatar" aria-hidden="true"></div>'}<div><b>${esc(currentUser.name||'Пользователь')}</b><div class="mut">${esc(currentUser.email||'Аккаунт Квестума')}</div><div class="mut">Подключено: ${linked.map(x=>x==='vk'?'VK ID':'Яндекс ID').join(', ')||'—'}</div></div></div><div class="row" style="margin-top:14px"><button class="pri" id="cabinet">Кабинет организатора</button><button id="out">Выйти</button></div>${linkWidgets?`<div class="card" style="margin-top:14px"><b>Подключить другой способ входа</b>${linkWidgets}</div>`:''}`:`<h2>Войдите любым удобным способом</h2><p class="mut">При первом входе аккаунт Квестума создастся автоматически. Отдельный пароль придумывать не нужно.</p><div class="auth-buttons"><div class="auth-provider"><div id="vk-widget"></div></div><div class="auth-provider"><div id="yandex-widget"></div></div></div><p class="auth-note">Авторизация проходит на стороне VK ID или Яндекс ID.</p>`;
  app.innerHTML=`
   <div class="site-nav"><div class="brand">${LOGO}Квестум</div><span class="mut">Платформа интерактивных учебных квестов</span></div>
   <section class="hero">
@@ -454,8 +512,8 @@ async function studentHome(){
   </section>
   <section class="card join-card"><h2>Войти в комнату</h2><p class="mut">Введите код, который выдал организатор, или вставьте пригласительную ссылку целиком.</p><form class="join-form" id="join"><input id="roomCode" autocomplete="off" placeholder="Код комнаты или ссылка-приглашение" required><button class="pri">Войти в комнату</button></form></section>
   <p class="mut" style="text-align:center">Квестум · интерактивное пространство для обучения</p>`;
- if(currentUser){$('#cabinet').onclick=()=>cabinet('rooms');$('#out').onclick=logout;if($('#linkvk'))$('#linkvk').onclick=()=>beginOAuth('vk','link');if($('#linkya'))$('#linkya').onclick=()=>beginOAuth('yandex','link')}
- else{$('#vk').onclick=()=>beginOAuth('vk');$('#ya').onclick=()=>beginOAuth('yandex')}
+ if(currentUser){$('#cabinet').onclick=()=>cabinet('rooms');$('#out').onclick=logout}
+ setupAuthWidgets();
  $('#join').onsubmit=e=>{e.preventDefault();const code=roomCodeFromInput($('#roomCode').value);if(!code)return toast('Введите корректный код или ссылку-приглашение');history.replaceState(null,'','#join-'+code);startRoom(code,false,'code')};
 }
 async function startRoom(r,preview,lookup='code'){
